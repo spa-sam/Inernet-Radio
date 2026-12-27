@@ -3,7 +3,7 @@
 // paged Radio Browser catalogue, de-duplicated into a single list. Infinite
 // scroll only pages the Radio Browser portion.
 
-import { state } from '../../core/state.js';
+import { state, beginListView } from '../../core/state.js';
 import { dom } from '../../core/dom.js';
 import { STATIONS_PAGE_SIZE } from '../../core/constants.js';
 import { apiFetch } from '../../services/api.js';
@@ -39,19 +39,21 @@ export async function searchStations(query, tag = '', append = false) {
         showLoading(dom.stationsList, 'Searching…');
         // Highlight the matching genre chip when searching by tag; clear otherwise.
         setActivePreset(tagVal);
-        state.searchPage = {
-            active: true, query, tag: tagVal,
-            offset: 0, loading: true, exhausted: !rbEnabled,
+        const page = beginListView({
+            active: true, view: 'search', query, tag: tagVal,
+            loading: true, exhausted: !rbEnabled,
             seen: new Set()
-        };
+        });
 
         // 1) Instant local results from the enabled in-memory sources.
         let local = [];
         try {
-            local = dedupe(filterBlacklisted(await localSearch(query, tagVal)));
+            local = await localSearch(query, tagVal);
         } catch (e) {
             console.warn('Local search failed:', e);
         }
+        if (state.searchPage !== page) return; // superseded meanwhile
+        local = dedupe(filterBlacklisted(local));
         state.currentStationsList = local;
         if (local.length) renderStations(local);
         else dom.stationsList.innerHTML = '';
@@ -72,7 +74,8 @@ export async function searchStations(query, tag = '', append = false) {
 // Fetch the next Radio Browser page using the current searchPage state and the
 // filter panel, then append the de-duplicated, un-blacklisted results.
 async function fetchRadioBrowserPage() {
-    const { query, tag: tagVal } = state.searchPage;
+    const page = state.searchPage;
+    const { query, tag: tagVal } = page;
 
     const countryVal = dom.filterCountry.value;
     const bitrateVal = dom.filterBitrate.value;
@@ -83,7 +86,7 @@ async function fetchRadioBrowserPage() {
     const orderVal = dom.filterOrder ? dom.filterOrder.value : 'clickcount';
     const reverse = orderVal !== 'name';
 
-    let path = `/stations/search?limit=${STATIONS_PAGE_SIZE}&offset=${state.searchPage.offset}&order=${orderVal}&reverse=${reverse}`;
+    let path = `/stations/search?limit=${STATIONS_PAGE_SIZE}&offset=${page.offset}&order=${orderVal}&reverse=${reverse}`;
     if (query) path += `&name=${encodeURIComponent(query)}`;
     if (tagVal) path += `&tag=${encodeURIComponent(tagVal)}`;
     if (countryVal) path += `&country=${encodeURIComponent(countryVal)}`;
@@ -93,9 +96,11 @@ async function fetchRadioBrowserPage() {
 
     try {
         const stations = await apiFetch(path);
-        state.searchPage.loading = false;
-        state.searchPage.offset += stations.length;
-        if (stations.length < STATIONS_PAGE_SIZE) state.searchPage.exhausted = true;
+        // A newer search or another view owns the list by now.
+        if (state.searchPage !== page) return;
+        page.loading = false;
+        page.offset += stations.length;
+        if (stations.length < STATIONS_PAGE_SIZE) page.exhausted = true;
 
         const fresh = dedupe(filterBlacklisted(stations));
         if (fresh.length) {
@@ -106,12 +111,13 @@ async function fetchRadioBrowserPage() {
             showEmpty(dom.stationsList, 'No stations found');
         }
     } catch (error) {
-        state.searchPage.loading = false;
+        if (state.searchPage !== page) return;
+        page.loading = false;
         console.error('Search error:', error);
         if (state.currentStationsList.length === 0) {
             showEmpty(dom.stationsList, 'Failed to load stations', {
                 label: 'Retry',
-                onClick: () => searchStations(state.searchPage.query, state.searchPage.tag)
+                onClick: () => searchStations(page.query, page.tag)
             });
         }
     }

@@ -49,6 +49,7 @@ import {
     renderBlacklist,
     clearTrackHistory,
     updateCurrentStationInfo,
+    updateStationsCount,
     exportFavorites,
     importStations,
     importStationFile
@@ -252,6 +253,10 @@ async function init() {
         if (dom.trackCardThumb) dom.trackCardThumb.style.backgroundImage = cssUrl(resolveLogoSrc(state.lastStation));
     }
 
+    // Fill the "Now playing" panel on My Stations (its text is not translated by
+    // the DOM walker)
+    updateCurrentStationInfo();
+
     // Load custom stations
     renderCustomStations();
 
@@ -353,6 +358,19 @@ function onListScroll(e) {
         else if (el.scrollTop < 20) setPlayerCollapsed(false);
     }
 }
+// One-line strips (genres, recently played): let a plain mouse wheel scroll them
+// sideways, and leave the wheel to the page once the strip reaches its end.
+function scrollStripByWheel(e) {
+    const el = e.currentTarget;
+    if (e.deltaX || !e.deltaY) return;
+    const before = el.scrollLeft;
+    el.scrollLeft += e.deltaY;
+    if (el.scrollLeft !== before) e.preventDefault();
+}
+[dom.presetGenres, dom.recentlyPlayedList].forEach((el) => {
+    if (el) el.addEventListener('wheel', scrollStripByWheel, { passive: false });
+});
+
 dom.stationsList.addEventListener('scroll', onListScroll);
 if (dom.radioLayout) dom.radioLayout.addEventListener('scroll', onListScroll);
 
@@ -377,6 +395,9 @@ window.addEventListener('resize', () => {
 
 // Handle audio stream lifecycle events
 dom.audioPlayer.addEventListener('error', () => {
+    // Late event of a source that has been replaced since: loading a new one
+    // clears the element's error.
+    if (!dom.audioPlayer.error) return;
     handleStreamDrop('audio error');
 });
 
@@ -566,12 +587,12 @@ function renderSourcesSettings() {
         const mark = document.createElement('span');
         mark.className = 'checkmark';
         label.append(cb, mark, document.createTextNode(
-            src.label + (src.note ? ` — ${src.note}` : '')
+            t(src.label) + (src.note ? ` — ${t(src.note)}` : '')
         ));
 
         const dot = document.createElement('span');
         dot.className = 'source-dot off';
-        dot.title = 'Connectivity';
+        dot.title = t('Connectivity');
 
         row.append(label, dot);
         dom.sourcesList.appendChild(row);
@@ -773,6 +794,9 @@ dom.languageSelect.addEventListener('change', () => {
     renderRecentlyPlayed();
     renderTrackHistory();
     renderBlacklist();
+    updateStationsCount();
+    renderSourcesSettings();
+    refreshEnabledConnectivity();
     updateCurrentStationInfo();
     updateBrandStatus();
     updatePlayButton();

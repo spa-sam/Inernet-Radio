@@ -10,7 +10,7 @@ if (!('navigator' in globalThis)) globalThis.navigator = { userAgent: 'node' };
 
 const i18n = await import('../src/js/core/i18n.js');
 const { actionForKey } = await import('../src/js/core/keymap.js');
-const { resolveTheme, isValidColor } = await import('../src/js/ui/theme.js');
+const { resolveTheme, isValidColor, onAccentColor } = await import('../src/js/ui/theme.js');
 const backup = await import('../src/js/core/backupFormat.js');
 const { joinPath } = await import('../src/js/core/util.js');
 
@@ -65,6 +65,19 @@ test('resolveTheme follows the system only for "system"', () => {
     assert.equal(resolveTheme('system', true), 'light');
     assert.equal(resolveTheme('system', false), 'dark');
     assert.equal(resolveTheme('nonsense', true), 'dark');
+});
+
+test('text on the accent colour is dark or white, whichever reads better', () => {
+    assert.equal(onAccentColor('#ff5a36'), '#1b0f0b');
+    assert.equal(onAccentColor('#ffff00'), '#1b0f0b');
+    assert.equal(onAccentColor('#1a3fbf'), '#ffffff');
+});
+
+test('the station count is translated', () => {
+    i18n.setLanguage('uk');
+    assert.equal(i18n.t('20 stations'), 'Станцій: 20');
+    assert.equal(i18n.t('No custom stations').startsWith('Станцій'), false);
+    i18n.setLanguage('en');
 });
 
 test('isValidColor accepts only #rrggbb', () => {
@@ -197,4 +210,154 @@ test('joinPath keeps the separator style of the folder', () => {
     assert.equal(joinPath('/home/me/Music/', 'a.mp3'), '/home/me/Music/a.mp3');
     assert.equal(joinPath('C:\\Users\\me\\Music', 'a.mp3'), 'C:\\Users\\me\\Music\\a.mp3');
     assert.equal(joinPath('C:\\Users\\me\\Music\\', 'a.mp3'), 'C:\\Users\\me\\Music\\a.mp3');
+});
+
+// --- playback and station lists ----------------------------------------------
+// These modules touch the page, so give them elements that accept anything.
+
+function fakeElement() {
+    const props = {
+        value: '', textContent: '', innerHTML: '', dataset: {}, volume: 1, children: [],
+        style: { setProperty() {}, removeProperty() {} },
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        getContext: () => fakeElement(),
+        querySelector: () => fakeElement(),
+        querySelectorAll: () => []
+    };
+    return new Proxy(props, { get: (o, k) => (k in o ? o[k] : () => {}) });
+}
+const elements = new Map();
+globalThis.document = {
+    getElementById(id) {
+        if (!elements.has(id)) elements.set(id, fakeElement());
+        return elements.get(id);
+    },
+    querySelector: () => fakeElement(),
+    querySelectorAll: () => [],
+    createElement: () => fakeElement(),
+    addEventListener() {},
+    body: fakeElement()
+};
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+// A hidden window: animation frames are requested but never delivered.
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
+
+const { state } = await import('../src/js/core/state.js');
+const { dom } = await import('../src/js/core/dom.js');
+const { reorderVisible, recentFromRow, fillStationDetails } = await import('../src/js/core/db.js');
+
+test('a recently played station keeps its stream details', () => {
+    const station = { stationuuid: 'a', name: 'A', url: 'http://a', favicon: '', codec: 'MP3', bitrate: 128, hls: 1, country: 'Ukraine' };
+    const row = { stationuuid: 'a', name: 'A', url: 'http://a', favicon: '' };
+    assert.deepEqual(recentFromRow({ ...row, data: JSON.stringify(station) }), station);
+    // Rows of older versions, and damaged ones, still load
+    assert.deepEqual(recentFromRow({ ...row, data: null }), { ...row, country: '' });
+    assert.deepEqual(recentFromRow({ ...row, data: '{oops' }), { ...row, country: '' });
+});
+
+test('missing station details are filled from a stored copy', () => {
+    const known = [{ stationuuid: 'a', name: 'Old name', codec: 'MP3', country: 'Ukraine' }];
+    assert.deepEqual(fillStationDetails({ stationuuid: 'a', name: 'A', country: '' }, known),
+        { stationuuid: 'a', name: 'A', codec: 'MP3', country: 'Ukraine' });
+    const other = { stationuuid: 'b', country: '' };
+    assert.equal(fillStationDetails(other, known), other);
+});
+const { isHlsStream } = await import('../src/js/core/util.js');
+const player = await import('../src/js/features/player.js');
+const stations = await import('../src/js/features/stations.js');
+
+const makeStation = (id) => ({ stationuuid: id, name: id, url: 'http://radio.test/' + id });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const jsonResponse = (data) => ({ ok: true, json: async () => data });
+
+test('a fade completes even when the window is hidden', async () => {
+    dom.audioPlayer.volume = 1;
+    await new Promise((resolve) => player.fadeTo(0, resolve));
+    assert.equal(dom.audioPlayer.volume, 0);
+});
+
+test('an interrupted play() of the previous station does not trigger a reconnect', async () => {
+    const plays = [];
+    dom.audioPlayer.play = () => new Promise((resolve, reject) => plays.push({ resolve, reject }));
+    state.currentStation = makeStation('custom_a');
+    player.playStation();
+    state.currentStation = makeStation('custom_b');
+    player.playStation();
+    plays[0].reject(new DOMException('interrupted by a new load request', 'AbortError'));
+    await settle();
+    assert.equal(state.reconnectAttempts, 0);
+    // A failure of the current station still does.
+    plays[1].reject(new Error('network'));
+    await settle();
+    assert.equal(state.reconnectAttempts, 1);
+    clearTimeout(state.reconnectTimer);
+    player.stopStation();
+    player.cancelFade();
+});
+
+test('MP3 and AAC streams use Media Source Extensions, other formats do not', async () => {
+    const { mseTypeFor } = await import('../src/js/features/player/mse.js');
+    assert.equal(mseTypeFor('audio/mpeg'), 'audio/mpeg');
+    assert.equal(mseTypeFor('Audio/AACP; charset=utf-8'), 'audio/aac');
+    for (const other of ['audio/ogg', 'application/ogg', 'audio/flac', 'audio/mpegurl', '', null]) {
+        assert.equal(mseTypeFor(other), '', String(other));
+    }
+});
+
+test('late search results are not added to a newer list', async () => {
+    state.settings.sources = { radioBrowser: true };
+    state.favorites = [makeStation('fav')];
+    const answers = [];
+    globalThis.fetch = () => new Promise((resolve) => answers.push(resolve));
+    const shown = () => state.currentStationsList.map((s) => s.stationuuid);
+
+    const older = stations.searchStations('jazz');
+    await settle();
+    const newer = stations.searchStations('rock');
+    await settle();
+    answers[1](jsonResponse([makeStation('rock')]));
+    await newer;
+    answers[0](jsonResponse([makeStation('jazz')]));
+    await older;
+    assert.deepEqual(shown(), ['rock']);
+
+    const pending = stations.searchStations('blues');
+    await settle();
+    stations.showFavorites();
+    answers[2](jsonResponse([makeStation('blues')]));
+    await pending;
+    assert.deepEqual(shown(), ['fav']);
+});
+
+test('hiding a favorite keeps it stored, and unhiding brings it back', async () => {
+    state.favorites = [makeStation('a'), makeStation('b')];
+    state.blacklist = [];
+    await stations.addToBlacklist(state.favorites[0]);
+    stations.showFavorites();
+    assert.deepEqual(state.currentStationsList.map((s) => s.stationuuid), ['b']);
+    state.currentStationsList.splice(0, 1); // what hiding a row does
+    assert.equal(state.favorites.length, 2);
+    await stations.removeFromBlacklist('a');
+    assert.deepEqual(state.currentStationsList.map((s) => s.stationuuid), ['a', 'b']);
+});
+
+test('popular stations leave out hidden ones', async () => {
+    state.blacklist = [makeStation('hidden')];
+    globalThis.fetch = async () => jsonResponse([makeStation('hidden'), makeStation('ok')]);
+    await stations.loadPopularStations();
+    assert.deepEqual(state.currentStationsList.map((s) => s.stationuuid), ['ok']);
+    state.blacklist = [];
+});
+
+test('reorderVisible leaves entries that are not on screen in place', () => {
+    const list = ['a', 'hidden', 'b', 'c'].map(makeStation);
+    reorderVisible(list, ['c', 'a', 'b']);
+    assert.deepEqual(list.map((s) => s.stationuuid), ['c', 'hidden', 'a', 'b']);
+});
+
+test('isHlsStream recognises the catalogue flag and the .m3u8 extension', () => {
+    assert.ok(isHlsStream({ hls: 1 }, 'http://x/live'));
+    assert.ok(isHlsStream({}, 'http://x/live.M3U8?token=1'));
+    assert.ok(!isHlsStream({ hls: 0 }, 'http://x/live.mp3'));
 });

@@ -3,7 +3,7 @@
 
 import { state } from '../../core/state.js';
 import { dom } from '../../core/dom.js';
-import { getFaviconFromUrl, formatTimer, isWebKit } from '../../core/util.js';
+import { getFaviconFromUrl, formatTimer, isWebKit, isHlsStream } from '../../core/util.js';
 import { applyLogo, resolveLogoSrc, cssUrl } from '../../core/favicon.js';
 import { saveSetting } from '../../core/db.js';
 import { apiFetch } from '../../services/api.js';
@@ -15,13 +15,26 @@ import { startVisualization, stopVisualization } from '../../services/visualizer
 import { addToRecentlyPlayed, updateCurrentStationInfo } from '../stations.js';
 import { setStationName, updateMetadata, updateBrandStatus, updateInsecureBadge, toast } from '../../ui/ui.js';
 import { getProxiedUrl, getProxyPcmUrl } from './proxy.js';
+import { playMse, canUseMse, stopMse } from './mse.js';
 import { fadeTo, targetVolume, cancelFade } from './volume.js';
 import { setConnectionState, scheduleReconnect, handleStreamDrop } from './connection.js';
-import { fetchInitialMetadata } from './metadata.js';
+import { fetchInitialMetadata, showPendingTrackTitle } from './metadata.js';
 import { updateMediaSession } from './mediaSession.js';
 import { stopRecording } from './recording.js';
 import { PLAY_ICON_SVG, STOP_ICON_SVG } from '../../core/icons.js';
 import { t } from '../../core/i18n.js';
+
+// Every play, preview or stop starts a new attempt. The outcome of an older one
+// (typically the AbortError of a play() that the next station interrupted) says
+// nothing about the current stream, so its handlers are dropped.
+let playAttempt = 0;
+
+function beginAttempt() {
+    const attempt = ++playAttempt;
+    return (handler) => (...args) => {
+        if (attempt === playAttempt) handler(...args);
+    };
+}
 
 // Shared playback success / error handlers
 function onPlaySuccess() {
@@ -42,6 +55,7 @@ function onPlaySuccess() {
     addToRecentlyPlayed(state.currentStation);
     reportStationClick(state.currentStation);
     updateMediaSession();
+    showPendingTrackTitle();
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
 }
 
@@ -50,16 +64,10 @@ function onPlayError(error) {
     if (state.wantPlayback) {
         scheduleReconnect();
     } else {
+        state.streamActive = false;
         state.isPlaying = false;
         updatePlayButton();
     }
-}
-
-// Detect HLS streams (Radio Browser sets hls=1, or URL ends with .m3u8)
-function isHlsStream(station, url) {
-    if (station && station.hls === 1) return true;
-    const path = (url || '').split(/[?#]/)[0].toLowerCase();
-    return path.endsWith('.m3u8');
 }
 
 // Build a hls.js loader that routes every request through the local CORS proxy
@@ -84,11 +92,23 @@ function getProxyHlsLoader() {
     return state.proxyHlsLoader;
 }
 
+// Play a plain (non-HLS) stream through the <audio> element: MP3 and AAC via
+// Media Source Extensions, anything else by handing the element the URL.
+function playPlainStream(url, onSuccess, onError) {
+    const playDirect = () => {
+        // The rejected attempt may have made the element report an error, which
+        // schedules a reconnect; this is the retry already.
+        clearTimeout(state.reconnectTimer);
+        // Route stream URL through local CORS proxy
+        dom.audioPlayer.src = getProxiedUrl(url);
+        dom.audioPlayer.play().then(onSuccess).catch(onError);
+    };
+    if (canUseMse(url)) playMse(url, onSuccess, onError, playDirect);
+    else playDirect();
+}
+
 // Play an HLS (.m3u8) stream through hls.js
 function playHlsStation(url, onSuccess, onError) {
-    onSuccess = onSuccess || onPlaySuccess;
-    onError = onError || onPlayError;
-
     if (typeof Hls === 'undefined') {
         onError(new Error('hls.js not loaded (missing src/hls.min.js)'));
         return;
@@ -98,22 +118,24 @@ function playHlsStation(url, onSuccess, onError) {
         // Ensure the source node taps the element before MSE attaches, so the
         // EQ chain stays in the path on WebKit.
         prepareAudioGraph();
-        state.hls = new Hls({
+        const hls = new Hls({
             enableWorker: false,
             loader: getProxyHlsLoader()
         });
-        state.hls.loadSource(url);
-        state.hls.attachMedia(dom.audioPlayer);
-        state.hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        state.hls = hls;
+        hls.loadSource(url);
+        hls.attachMedia(dom.audioPlayer);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
             dom.audioPlayer.play().then(onSuccess).catch(onError);
         });
-        state.hls.on(Hls.Events.ERROR, (evt, data) => {
+        hls.on(Hls.Events.ERROR, (evt, data) => {
             if (!data.fatal) return;
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-                state.hls.startLoad();
-            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-                state.hls.recoverMediaError();
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                hls.recoverMediaError();
             } else {
+                // Includes network errors: hls.js has used up its own retries by
+                // now, and startLoad() does not reload a manifest that never
+                // arrived. The normal reconnect rebuilds the player instead.
                 onError(new Error('HLS: ' + data.details));
             }
         });
@@ -134,8 +156,10 @@ function shouldUsePcmPath(station, url) {
     return isWebKit && state.proxyPort > 0 && !isHlsStream(station, url);
 }
 
-// Abort the in-flight PCM fetch and detach the worklet source.
-function teardownPcm() {
+// Stop whichever of our own stream readers is running (MSE or PCM) and detach
+// the worklet source.
+function teardownStream() {
+    stopMse();
     if (state.pcmAbort) {
         try { state.pcmAbort.abort(); } catch { /* noop */ }
         state.pcmAbort = null;
@@ -209,13 +233,13 @@ async function pumpPcm(reader, node, abort, onSuccess, onUnsupported) {
 
 // Play a plain stream via the Rust /pcm endpoint + AudioWorklet (macOS path).
 // onUnsupported falls back to the <audio> path when decoding isn't possible.
-async function playPcmStation(url, onSuccess, onError, onUnsupported) {
-    onSuccess = onSuccess || onPlaySuccess;
-    onError = onError || onPlayError;
-    onUnsupported = onUnsupported || onError;
+async function playPcmStation(url, onSuccess, onUnsupported) {
+    const attempt = playAttempt;
     try {
         await ensurePcmWorklet();
         if (state.audioContext.state === 'suspended') await state.audioContext.resume();
+        // Another station was picked meanwhile; it owns the worklet now.
+        if (attempt !== playAttempt) return;
 
         const node = connectPcmWorklet();
         state.workletActive = true;
@@ -240,8 +264,11 @@ async function playPcmStation(url, onSuccess, onError, onUnsupported) {
 export function playStation() {
     if (!state.currentStation) return;
 
+    const ifCurrent = beginAttempt();
     state.wantPlayback = true;
+    state.streamActive = true;
     state.lastTrackTitle = '';
+    state.pendingTrackTitle = '';
     // Clear any stale "unverified TLS" warning from the previous stream.
     state.insecureStream = false;
     updateInsecureBadge();
@@ -257,43 +284,45 @@ export function playStation() {
         state.hls.destroy();
         state.hls = null;
     }
-    teardownPcm();
+    teardownStream();
 
     const streamUrl = state.currentStation.url_resolved || state.currentStation.url;
     const station = state.currentStation;
+    const onSuccess = ifCurrent(onPlaySuccess);
+    const onError = ifCurrent(onPlayError);
 
     if (shouldUsePcmPath(station, streamUrl)) {
-        playPcmStation(streamUrl, onPlaySuccess, onPlayError, () => {
+        playPcmStation(streamUrl, onSuccess, ifCurrent(() => {
             console.warn('PCM path unavailable, falling back to <audio>');
-            teardownPcm();
-            playViaMediaElement(streamUrl, station);
-        });
+            teardownStream();
+            playViaMediaElement(streamUrl, station, onSuccess, onError);
+        }));
         return;
     }
 
-    playViaMediaElement(streamUrl, station);
+    playViaMediaElement(streamUrl, station, onSuccess, onError);
 }
 
 // Play a stream through the <audio> element (Chromium path, macOS HLS, or a
 // fallback when PCM decoding is unavailable). Builds/resumes the audio graph
 // before play() so the EQ chain is in the signal path.
-function playViaMediaElement(streamUrl, station) {
+function playViaMediaElement(streamUrl, station, onSuccess, onError) {
     cancelFade();
     dom.audioPlayer.volume = 0;
     prepareAudioGraph();
 
     if (isHlsStream(station, streamUrl)) {
-        playHlsStation(streamUrl);
+        playHlsStation(streamUrl, onSuccess, onError);
     } else {
-        // Route stream URL through local CORS proxy
-        dom.audioPlayer.src = getProxiedUrl(streamUrl);
-        dom.audioPlayer.play().then(onPlaySuccess).catch(onPlayError);
+        playPlainStream(streamUrl, onSuccess, onError);
     }
 }
 
 // Stop playback
 export function stopStation() {
+    beginAttempt(); // drop the outcome of a connection still in progress
     state.wantPlayback = false;
+    state.streamActive = false;
     state.reconnectAttempts = 0;
     state.hadSuccessfulPlayback = false;
     clearTimeout(state.reconnectTimer);
@@ -306,7 +335,7 @@ export function stopStation() {
             state.hls.destroy();
             state.hls = null;
         }
-        teardownPcm();
+        teardownStream();
         dom.audioPlayer.src = '';
         // Leave the element at the user's level for the next play
         dom.audioPlayer.volume = targetVolume();
@@ -467,6 +496,11 @@ export function previewCustomUrl() {
     // counting retries for a stream the user already walked away from.
     clearTimeout(state.reconnectTimer);
     state.wantPlayback = false;
+    const ifCurrent = beginAttempt();
+    state.streamActive = true;
+    state.pendingTrackTitle = '';
+    state.insecureStream = false;
+    updateInsecureBadge();
 
     const name = dom.customNameInput.value.trim() || 'Preview';
     const favicon = getFaviconFromUrl(url);
@@ -494,28 +528,30 @@ export function previewCustomUrl() {
         state.hls.destroy();
         state.hls = null;
     }
-    teardownPcm();
+    teardownStream();
 
     // Start silent so the preview can fade in
     cancelFade();
     dom.audioPlayer.volume = 0;
 
-    const onPreviewOk = () => {
+    const onPreviewOk = ifCurrent(() => {
         state.isPlaying = true;
         fadeTo(targetVolume());
         updatePlayButton();
         ensureAudioGraph();
         if (state.audioContext && state.audioContext.state === 'suspended') state.audioContext.resume();
         startVisualization();
+        showPendingTrackTitle();
         dom.previewBtn.textContent = t('Stop');
-    };
-    const onPreviewError = (error) => {
+    });
+    const onPreviewError = ifCurrent((error) => {
         console.error('Preview error:', error);
         toast('Failed to play URL: ' + (error && error.message ? error.message : error), 'error');
+        state.streamActive = false;
         state.isPlaying = false;
         updatePlayButton();
         dom.previewBtn.textContent = t('Preview');
-    };
+    });
 
     const previewViaMediaElement = () => {
         cancelFade();
@@ -524,16 +560,15 @@ export function previewCustomUrl() {
         if (isHlsStream(tempStation, url)) {
             playHlsStation(url, onPreviewOk, onPreviewError);
         } else {
-            dom.audioPlayer.src = getProxiedUrl(url);
-            dom.audioPlayer.play().then(onPreviewOk).catch(onPreviewError);
+            playPlainStream(url, onPreviewOk, onPreviewError);
         }
     };
 
     if (shouldUsePcmPath(tempStation, url)) {
-        playPcmStation(url, onPreviewOk, onPreviewError, () => {
-            teardownPcm();
+        playPcmStation(url, onPreviewOk, ifCurrent(() => {
+            teardownStream();
             previewViaMediaElement();
-        });
+        }));
         return;
     }
 

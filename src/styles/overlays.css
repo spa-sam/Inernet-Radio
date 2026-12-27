@@ -38,7 +38,7 @@
     flex-shrink: 0;
     padding: 0.25rem 0.625rem;
     background: var(--surface-3);
-    color: var(--accent);
+    color: var(--accent-text);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     font-size: var(--fs-md);
@@ -87,7 +87,7 @@
 .clear-history-btn:hover {
     background: var(--accent-soft);
     border-color: var(--accent-border);
-    color: var(--accent);
+    color: var(--accent-text);
 }
 .track-history-list {
     display: flex;
@@ -123,13 +123,14 @@
     text-overflow: ellipsis;
 }
 .track-history-yt { flex-shrink: 0; color: var(--text-muted); }
-.track-history-yt:hover { color: var(--accent); }
+.track-history-yt:hover { color: var(--accent-text); }
 
-/* Sleep timer / alarm countdown row */
+/* Sleep timer / alarm countdown row: only shown while one is running */
+.sleep-timer-status.hidden { display: none; }
 .sleep-timer-status #sleep-timer-remaining,
 .sleep-timer-status #alarm-remaining {
     font-weight: 700;
-    color: var(--accent);
+    color: var(--accent-text);
     font-variant-numeric: tabular-nums;
 }
 
@@ -176,7 +177,7 @@
 .unhide-btn:hover {
     background: var(--accent-soft);
     border-color: var(--accent-border);
-    color: var(--accent);
+    color: var(--accent-text);
 }
 
 /* Drop-a-file overlay (drag stations / backups onto the window) */

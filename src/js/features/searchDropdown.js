@@ -75,7 +75,7 @@ function renderSuggestions(query) {
             for (const t of tags) wrap.appendChild(item(t, () => pickGenre(t), 'tag'));
         }
     } else {
-        wrap.appendChild(el('div', 'sd-empty', 'Type to search, or pick a genre / collection below'));
+        wrap.appendChild(el('div', 'sd-empty', t('Type to search, or pick a genre / collection below')));
     }
     return wrap;
 }
@@ -93,7 +93,7 @@ function renderCollections() {
     wrap.appendChild(item('SomaFM', () => { setActivePreset(''); loadSomaFM(); }, t('curated')));
 
     const m3u = el('div', 'sd-m3u');
-    m3u.appendChild(el('div', 'sd-empty', 'Loading M3U genres…'));
+    m3u.appendChild(el('div', 'sd-empty', t('Loading M3U genres…')));
     wrap.appendChild(m3u);
     getM3UGenres()
         .then(genres => {
@@ -109,7 +109,7 @@ function renderCollections() {
                 }, 'M3U'));
             }
         })
-        .catch(() => m3u.replaceChildren(el('div', 'sd-empty', 'M3U genres unavailable')));
+        .catch(() => m3u.replaceChildren(el('div', 'sd-empty', t('M3U genres unavailable'))));
     return wrap;
 }
 

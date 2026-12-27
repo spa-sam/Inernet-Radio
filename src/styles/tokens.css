@@ -2,34 +2,51 @@
    Internet Radio - Dark Studio Theme (narrow / wide layouts)
    ========================================================================== */
 
-/* Outfit is bundled locally (variable weight 300-800). It used to be pulled
-   from Google Fonts, but the app CSP allows neither an external stylesheet
-   (style-src 'self') nor a remote font (font-src falls back to default-src
-   'self'), so the webview silently fell back to the system sans-serif. Shipping
-   the woff2 also keeps the UI identical offline. */
+/* Onest (Copyright 2021 The Onest Project Authors, github.com/googlefonts/onest,
+   SIL Open Font License 1.1, https://openfontlicense.org) is bundled
+   locally as a variable font, weight 300-800: the app CSP allows no remote
+   font, and shipping the woff2 keeps the UI identical offline. It covers both
+   Latin and Cyrillic, so English and Ukrainian text share one typeface. */
 @font-face {
-    font-family: 'Outfit';
+    font-family: 'Onest';
     font-style: normal;
     font-weight: 300 800;
     font-display: swap;
-    src: url('../assets/fonts/outfit-latin.woff2') format('woff2');
+    src: url('../assets/fonts/onest-latin.woff2') format('woff2');
     unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
         U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
         U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-    font-family: 'Outfit';
+    font-family: 'Onest';
     font-style: normal;
     font-weight: 300 800;
     font-display: swap;
-    src: url('../assets/fonts/outfit-latin-ext.woff2') format('woff2');
+    src: url('../assets/fonts/onest-latin-ext.woff2') format('woff2');
     unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
         U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
-        U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+        U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+    font-family: 'Onest';
+    font-style: normal;
+    font-weight: 300 800;
+    font-display: swap;
+    src: url('../assets/fonts/onest-cyrillic.woff2') format('woff2');
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+    font-family: 'Onest';
+    font-style: normal;
+    font-weight: 300 800;
+    font-display: swap;
+    src: url('../assets/fonts/onest-cyrillic-ext.woff2') format('woff2');
+    unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F,
+        U+FE2E-FE2F;
 }
 
 :root {
-    --font-primary: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-primary: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
     /* Surfaces */
     --bg-0: #0c0b0f;            /* window background */
@@ -46,8 +63,7 @@
     --tint-2: rgba(255, 255, 255, 0.1);
     --tint-3: rgba(255, 255, 255, 0.12);
     --shadow-color: rgba(0, 0, 0, 0.5);
-    /* The spectrum canvas is drawn with neon colours and fading trails, so it
-       keeps a dark screen in both themes. */
+    /* Screen behind the spectrum canvas. */
     --viz-bg: #15131a;
 
     --line: rgba(255, 255, 255, 0.07);
@@ -58,6 +74,8 @@
     /* Derived from --accent so a user-chosen accent recolours the whole UI. */
     --accent-2: color-mix(in srgb, var(--accent) 80%, #ffb36b);
     --accent-deep: color-mix(in srgb, var(--accent) 86%, #000);
+    /* The accent as text or icon colour on a surface (darker in light theme). */
+    --accent-text: var(--accent);
     --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
     --accent-border: color-mix(in srgb, var(--accent) 40%, transparent);
     --accent-glow: color-mix(in srgb, var(--accent) 45%, transparent);
@@ -84,8 +102,9 @@
     /* Typography */
     --text: #f3f1f5;
     --text-muted: #9a96a6;
-    --text-dim: #615d6e;
-    --on-accent: #fff;                      /* text/icons over accent fills */
+    --text-dim: #8c889b;                    /* at least 4.5:1 on every surface */
+    --on-accent: #1b0f0b;                   /* text/icons over accent fills; theme.js
+                                               picks dark or white per accent */
     --bg-media: #100e16;                    /* placeholder behind station art */
 
     /* Type scale. The UI had grown 23 distinct sizes, most of them within half a
@@ -93,8 +112,8 @@
        steps absorb them: no step moves a size by more than 0.03rem (~0.5px),
        except the single 0.95rem that folds into --fs-2xl. The five display sizes
        (1.05rem and up) are used once each and stay literal at their call site. */
-    --fs-3xs: 0.6rem;
-    --fs-2xs: 0.66rem;
+    --fs-3xs: 0.7rem;                       /* 11px floor: smaller is unreadable */
+    --fs-2xs: 0.7rem;
     --fs-xs: 0.72rem;
     --fs-sm: 0.78rem;
     --fs-md: 0.82rem;
@@ -125,7 +144,7 @@
 
 /* Light theme. Set via <html data-theme="light"> (the app resolves "System"
    from prefers-color-scheme in JS). Only surfaces, text and the translucent
-   overlay tokens change; the accent and status colours are shared. */
+   overlay tokens change; the accent fill and status colours are shared. */
 :root[data-theme="light"] {
     color-scheme: light;
     --bg-0: #e9e7ee;
@@ -143,7 +162,9 @@
     --shadow-color: rgba(24, 20, 36, 0.18);
     --text: #1b1922;
     --text-muted: #55516a;
-    --text-dim: #6b6780;
+    --text-dim: #625e76;
+    --accent-text: color-mix(in srgb, var(--accent) 68%, #000);
+    --viz-bg: #eceaf1;
     --bg-media: #e2dfea;
 }
 :root[data-theme="dark"] { color-scheme: dark; }

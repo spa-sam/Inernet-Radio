@@ -63,6 +63,8 @@ export function cancelFade() {
         cancelAnimationFrame(state.fadeRAF);
         state.fadeRAF = null;
     }
+    clearTimeout(state.fadeTimer);
+    state.fadeTimer = null;
 }
 
 // Ramp audioPlayer.volume to `target` (0..1) over FADE_DURATION, then run onDone.
@@ -77,6 +79,11 @@ export function fadeTo(target, onDone) {
         if (onDone) onDone();
         return;
     }
+    const finish = () => {
+        cancelFade();
+        setOutputLevel(target);
+        if (onDone) onDone();
+    };
     const startTime = performance.now();
     const step = (now) => {
         const t = Math.min(1, (now - startTime) / FADE_DURATION);
@@ -85,12 +92,14 @@ export function fadeTo(target, onDone) {
         if (t < 1) {
             state.fadeRAF = requestAnimationFrame(step);
         } else {
-            state.fadeRAF = null;
-            setOutputLevel(target);
-            if (onDone) onDone();
+            finish();
         }
     };
     state.fadeRAF = requestAnimationFrame(step);
+    // Animation frames stop while the window is hidden (tray, minimised), so a
+    // timer guarantees the fade completes: otherwise "stop" would never cut the
+    // stream and a station started from the tray would stay silent.
+    state.fadeTimer = setTimeout(finish, FADE_DURATION + 100);
 }
 
 export function toggleMute() {

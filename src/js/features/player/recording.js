@@ -2,7 +2,7 @@
 
 import { state } from '../../core/state.js';
 import { dom } from '../../core/dom.js';
-import { hasTauriApi, sanitizeFilename, recordingExtension, joinPath } from '../../core/util.js';
+import { hasTauriApi, sanitizeFilename, recordingExtension, joinPath, isHlsStream } from '../../core/util.js';
 import { toast } from '../../ui/ui.js';
 import { t } from '../../core/i18n.js';
 
@@ -21,6 +21,11 @@ export async function toggleRecording() {
 export async function startRecording() {
     if (!state.currentStation) {
         toast('Start playing a station first', 'error');
+        return;
+    }
+    const url = state.currentStation.url_resolved || state.currentStation.url;
+    if (isHlsStream(state.currentStation, url)) {
+        toast('HLS streams cannot be recorded', 'error');
         return;
     }
     const { invoke } = window.__TAURI__.core;
@@ -44,10 +49,11 @@ export async function startRecording() {
         }
         if (!path) return;
 
-        const url = state.currentStation.url_resolved || state.currentStation.url;
         const split = !!state.settings.recordSplit;
-        await invoke('start_recording', { url, path, split });
+        // Set first: the backend may report a failure before invoke() resolves.
         state.isRecording = true;
+        await invoke('start_recording', { url, path, split });
+        if (!state.isRecording) return;
         updateRecordButton();
         // Reveal the REC indicator; progress events keep its text updated.
         if (dom.recStatus) {
@@ -57,6 +63,7 @@ export async function startRecording() {
         toast('Recording started', 'info');
     } catch (error) {
         console.error('Recording start error:', error);
+        clearRecordingUi();
         toast('Recording failed: ' + (error && error.message ? error.message : error), 'error');
     }
 }
@@ -73,8 +80,9 @@ export async function stopRecording() {
     toast('Recording saved', 'info');
 }
 
-// Tear the recording UI down after a backend-reported failure. No stop_recording
-// call: the backend task has already ended, and the caller shows the error.
+// Tear the recording UI down after the backend reported a failure or the end of
+// the stream. No stop_recording call: the backend task has already ended, and
+// the caller shows the message.
 export function abortRecording() {
     if (!state.isRecording) return;
     clearRecordingUi();

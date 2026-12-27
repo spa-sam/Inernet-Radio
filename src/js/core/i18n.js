@@ -238,6 +238,8 @@ const UK = {
     'Choose…': 'Обрати…',
     'Recording started': 'Запис розпочато',
     'Recording saved': 'Запис збережено',
+    'Stream ended — recording saved': 'Потік завершився — запис збережено',
+    'HLS streams cannot be recorded': 'HLS-потоки не можна записати',
     'Recording failed: {}': 'Помилка запису: {}',
     'Recording is only available in the desktop app': 'Запис доступний лише в настільному застосунку',
     'Start playing a station first': 'Спочатку увімкніть станцію',
@@ -288,7 +290,13 @@ const UK = {
     'Starting download…': 'Початок завантаження…',
     'v{} installed. Restart to apply.': 'v{} встановлено. Перезапустіть, щоб застосувати.',
     'Update check failed: {}': 'Не вдалося перевірити оновлення: {}',
-    'Install failed: {}': 'Не вдалося встановити: {}'
+    'Install failed: {}': 'Не вдалося встановити: {}',
+    'heavy — downloads a large index': 'завантажує великий каталог',
+    'Type to search, or pick a genre / collection below': 'Введіть запит або оберіть жанр чи добірку нижче',
+    'Loading M3U genres…': 'Завантаження жанрів M3U…',
+    'M3U genres unavailable': 'Жанри M3U недоступні',
+    // Last: the pattern is short, so more specific ones must match first
+    '{} stations': 'Станцій: {}'
 };
 
 const DICTIONARIES = { uk: UK };

@@ -30,6 +30,11 @@ export const state = {
     // started (see reconnectBudget() in connection.js).
     hadSuccessfulPlayback: false,
     lastTrackTitle: '',
+    // True from the moment a stream is requested until it is stopped or given
+    // up. The backend reports on a stream before it is audible (isPlaying).
+    streamActive: false,
+    // Track title received before playback started, shown once it does.
+    pendingTrackTitle: '',
     // True when the current stream's TLS certificate could not be validated and
     // the proxy connected anyway (surfaced as an "unverified" warning).
     insecureStream: false,
@@ -48,8 +53,8 @@ export const state = {
 
     // Infinite-scroll pagination state for the searchable station list. Only
     // active for searchStations() results; finite lists set active=false so
-    // the scroll handler ignores them.
-    searchPage: { active: false, query: '', tag: '', offset: 0, loading: false, exhausted: false },
+    // the scroll handler ignores them. Replaced as a whole by beginListView().
+    searchPage: { active: false, view: '', query: '', tag: '', offset: 0, loading: false, exhausted: false },
 
     // Search-as-you-type debounce handle
     searchDebounce: null,
@@ -87,6 +92,7 @@ export const state = {
     // Volume / fade
     lastVolumeBeforeMute: 70,
     fadeRAF: null,
+    fadeTimer: null,
 
     // Recording
     isRecording: false,
@@ -126,3 +132,16 @@ export const state = {
         customOrder: []
     }
 };
+
+// Switch the main station list to a new view (a search, favorites, a catalogue)
+// and return its descriptor. A loader that awaits compares it with
+// state.searchPage afterwards: when they differ the user has moved on, and the
+// late result must not be drawn into the newer list.
+export function beginListView(props = {}) {
+    state.searchPage = {
+        active: false, view: '', query: '', tag: '',
+        offset: 0, loading: false, exhausted: false,
+        ...props
+    };
+    return state.searchPage;
+}

@@ -8,6 +8,7 @@ import { state } from '../../core/state.js';
 import { dom } from '../../core/dom.js';
 import { saveBlacklist, deleteFromBlacklist } from '../../core/db.js';
 import { t } from '../../core/i18n.js';
+import { refreshFavorites } from './favorites.js';
 
 export function isBlacklisted(stationuuid) {
     return state.blacklist.some(item => item.stationuuid === stationuuid);
@@ -22,6 +23,7 @@ export async function addToBlacklist(station) {
 
 export async function removeFromBlacklist(stationuuid) {
     state.blacklist = state.blacklist.filter(item => item.stationuuid !== stationuuid);
+    refreshFavorites();
     await deleteFromBlacklist(stationuuid, state.blacklist);
 }
 

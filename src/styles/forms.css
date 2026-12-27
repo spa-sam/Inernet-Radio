@@ -4,7 +4,7 @@
 .export-section h3 {
     font-size: var(--fs-sm);
     font-weight: 700;
-    color: var(--accent-2);
+    color: var(--accent-text);
     margin: 1.25rem 0 0.55rem 0;
     text-transform: uppercase;
     letter-spacing: 1px;
@@ -150,13 +150,13 @@
 #update-action-btn.accent {
     border-color: var(--accent);
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
     font-weight: 700;
 }
 #update-action-btn.accent:hover { background: var(--accent); color: var(--on-accent); }
 .update-status { font-size: var(--fs-sm); color: var(--text-muted); }
 .update-status:empty { display: none; }
-.update-status.ok { color: var(--accent); }
+.update-status.ok { color: var(--accent-text); }
 .update-status.error { color: var(--danger); }
 .update-progress-wrap {
     width: 100%;

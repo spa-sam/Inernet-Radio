@@ -1,9 +1,10 @@
 // Favorites: star/unstar stations and show the saved list.
 
-import { state } from '../../core/state.js';
+import { state, beginListView } from '../../core/state.js';
 import { dom } from '../../core/dom.js';
 import { HEART_FILLED_SVG, HEART_OUTLINE_SVG } from '../../core/icons.js';
 import { saveFavorite, deleteFavorite } from '../../core/db.js';
+import { filterBlacklisted } from './blacklist.js';
 import { renderStations, setupDragReorder, saveFavoritesOrder } from './render.js';
 import { showEmpty } from '../../core/placeholders.js';
 import { t } from '../../core/i18n.js';
@@ -32,16 +33,41 @@ export async function toggleFavorite(station, btn) {
     }
 }
 
+// The favorites as last shown: a copy without the hidden stations. Sharing the
+// state.favorites array itself let hiding a row delete the favorite in memory
+// while the database still had it.
+let shownFavorites = [];
+
 export function showFavorites() {
-    state.searchPage.active = false;
-    if (state.favorites.length === 0) {
+    beginListView({ view: 'favorites' });
+    shownFavorites = filterBlacklisted(state.favorites);
+    state.currentStationsList = shownFavorites;
+    if (shownFavorites.length === 0) {
         showEmpty(dom.stationsList, 'No saved stations');
-        state.currentStationsList = [];
         return;
     }
-    state.currentStationsList = state.favorites;
-    renderStations(state.favorites);
-    setupDragReorder(dom.stationsList, () => state.favorites, saveFavoritesOrder);
+    renderStations(shownFavorites);
+    setupDragReorder(dom.stationsList, () => state.favorites, () => {
+        saveFavoritesOrder();
+        // Keep prev/next following the new order.
+        const playingFromHere = state.currentStationsList === shownFavorites;
+        shownFavorites = filterBlacklisted(state.favorites);
+        if (playingFromHere) state.currentStationsList = shownFavorites;
+    });
+}
+
+// Redraw the favorites after a station was unhidden, if they are on screen.
+// Playback that runs from another list keeps its own prev/next order.
+export function refreshFavorites() {
+    if (state.searchPage.view !== 'favorites') return;
+    const list = state.currentStationsList;
+    const index = state.currentStationIndex;
+    const playingFromHere = list === shownFavorites;
+    showFavorites();
+    if (!playingFromHere) {
+        state.currentStationsList = list;
+        state.currentStationIndex = index;
+    }
 }
 
 // Favourite / un-favourite whatever is playing (the "F" shortcut). Uses the

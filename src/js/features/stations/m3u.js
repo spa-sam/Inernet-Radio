@@ -1,12 +1,13 @@
 // M3U Radio (junguler/m3u-radio-music-playlists): genre list from the GitHub
 // contents API and on-demand loading of a single genre playlist.
 
-import { state } from '../../core/state.js';
+import { state, beginListView } from '../../core/state.js';
 import { dom } from '../../core/dom.js';
 import { M3U_CONTENTS_API, M3U_CACHE_TTL_MS } from '../../core/constants.js';
 import { loadCache, saveCache } from '../../core/db.js';
 import { getProxiedUrl } from '../player.js';
 import { parseM3U } from './io.js';
+import { filterBlacklisted } from './blacklist.js';
 import { renderStations } from './render.js';
 import { showEmpty, showLoading } from '../../core/placeholders.js';
 
@@ -73,10 +74,11 @@ export async function fetchM3UStations(rawUrl, limit = 500) {
 }
 
 export async function loadM3URadio(rawUrl) {
-    state.searchPage.active = false;
+    const view = beginListView();
     showLoading(dom.stationsList, 'Loading playlist…');
     try {
-        const stations = await fetchM3UStations(rawUrl);
+        const stations = filterBlacklisted(await fetchM3UStations(rawUrl));
+        if (state.searchPage !== view) return;
         if (stations.length === 0) {
             showEmpty(dom.stationsList, 'Playlist is empty');
             state.currentStationsList = [];
@@ -86,6 +88,7 @@ export async function loadM3URadio(rawUrl) {
         renderStations(stations);
     } catch (error) {
         console.error('M3U load error:', error);
+        if (state.searchPage !== view) return;
         showEmpty(dom.stationsList, 'Failed to load playlist');
     }
 }

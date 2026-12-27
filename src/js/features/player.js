@@ -2,6 +2,7 @@
 // of the app keeps importing from a single './features/player.js' entry point.
 //
 //   proxy.js        — CORS proxy port + proxied stream URLs
+//   mse.js          — MP3 / AAC playback via Media Source Extensions
 //   volume.js       — volume control and fade animation
 //   connection.js   — connection-state UI and auto-reconnect
 //   metadata.js     — ICY metadata fetch + live update / recording listeners

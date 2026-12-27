@@ -279,12 +279,20 @@ async fn connect_tls(
     }
 }
 
-// What open_audio_stream hands back: the reader positioned at the audio body,
-// the resolved Content-Type, the ICY metadata interval (bytes of audio between
-// metadata blocks, when `want_meta` is set and the server supports it), and an
-// `insecure` flag that is true when any TLS hop fell back to skipping
-// certificate validation.
-pub(crate) type OpenedStream = (BufReader<Box<dyn AsyncStream>>, String, Option<usize>, bool);
+// What open_audio_stream hands back.
+pub(crate) struct OpenedStream {
+    // Positioned at the start of the audio body.
+    pub(crate) reader: BufReader<Box<dyn AsyncStream>>,
+    pub(crate) content_type: String,
+    // Bytes of audio between ICY metadata blocks, when `want_meta` is set and
+    // the server supports it.
+    pub(crate) metaint: Option<usize>,
+    // True when any TLS hop fell back to skipping certificate validation.
+    pub(crate) insecure: bool,
+    // True when the server announced a Content-Length: the body is a file with
+    // an end, not a live stream.
+    pub(crate) finite: bool,
+}
 
 // Open an audio stream, following HTTP redirects and resolving playlists.
 pub(crate) async fn open_audio_stream(
@@ -343,7 +351,7 @@ pub(crate) async fn open_audio_stream(
     let mut reader = BufReader::new(stream);
 
     // Read the status line and headers, bounded by a timeout
-    let (status, content_type, location, metaint) = timeout(Duration::from_secs(8), async {
+    let headers = timeout(Duration::from_secs(8), async {
         let mut status_line = String::new();
         read_line_limited(&mut reader, &mut status_line).await?;
         let status = parse_status_code(&status_line);
@@ -351,6 +359,7 @@ pub(crate) async fn open_audio_stream(
         let mut content_type = String::new();
         let mut location = String::new();
         let mut metaint: Option<usize> = None;
+        let mut finite = false;
         for _ in 0..MAX_HEADER_LINES {
             let mut line = String::new();
             if read_line_limited(&mut reader, &mut line).await? == 0 {
@@ -366,6 +375,7 @@ pub(crate) async fn open_audio_stream(
                 match name.as_str() {
                     "content-type" => content_type = value.to_string(),
                     "location" => location = value.to_string(),
+                    "content-length" => finite = value.parse::<u64>().is_ok(),
                     // Bounded: an absurd metaint means the demuxer would count
                     // toward a boundary it never reaches, so no track title
                     // would ever appear. Treat such a stream as plain audio.
@@ -374,17 +384,24 @@ pub(crate) async fn open_audio_stream(
                 }
             }
         }
-        Ok::<_, std::io::Error>((status, content_type, location, metaint))
+        Ok::<_, std::io::Error>((status, content_type, location, metaint, finite))
     })
     .await
     .map_err(|_| "timeout reading response headers")??;
+    let (status, content_type, location, metaint, finite) = headers;
 
     // Follow HTTP redirects
     if (300..400).contains(&status) && !location.is_empty() {
         let next = resolve_location(url, &location);
-        let (r, ct, mi, inner_insecure) =
-            Box::pin(open_audio_stream(&next, hops + 1, raw, want_meta)).await?;
-        return Ok((r, ct, mi, inner_insecure || insecure));
+        let mut inner = Box::pin(open_audio_stream(&next, hops + 1, raw, want_meta)).await?;
+        inner.insecure |= insecure;
+        return Ok(inner);
+    }
+
+    // Anything else but a success carries an error page, not audio. Passing it
+    // on would hand HTML to the player (or write it into a recording).
+    if !(200..300).contains(&status) {
+        return Err(format!("server returned HTTP {}", status).into());
     }
 
     // Resolve .pls / .m3u playlists to the underlying stream URL.
@@ -401,9 +418,9 @@ pub(crate) async fn open_audio_stream(
 
         let body_text = String::from_utf8_lossy(&body);
         let stream_url = first_stream_url(&body_text).ok_or("playlist has no stream url")?;
-        let (r, ct, mi, inner_insecure) =
-            Box::pin(open_audio_stream(&stream_url, hops + 1, raw, want_meta)).await?;
-        return Ok((r, ct, mi, inner_insecure || insecure));
+        let mut inner = Box::pin(open_audio_stream(&stream_url, hops + 1, raw, want_meta)).await?;
+        inner.insecure |= insecure;
+        return Ok(inner);
     }
 
     let content_type = if content_type.is_empty() {
@@ -411,7 +428,13 @@ pub(crate) async fn open_audio_stream(
     } else {
         content_type
     };
-    Ok((reader, content_type, metaint, insecure))
+    Ok(OpenedStream {
+        reader,
+        content_type,
+        metaint,
+        insecure,
+        finite,
+    })
 }
 
 // Copy an ICY stream to the client while stripping the interleaved metadata
@@ -812,17 +835,22 @@ async fn handle_pcm_client(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Request ICY metadata so live track titles can still be parsed: the feeder
     // strips the metadata blocks out before the audio bytes reach the decoder.
-    let (reader, content_type, metaint, insecure) =
-        match open_audio_stream(&target_url, 0, false, true).await {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("[pcm] resolve error for {}: {:?}", target_url, e);
-                let _ = client_stream
-                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
-                    .await;
-                return Ok(());
-            }
-        };
+    let OpenedStream {
+        reader,
+        content_type,
+        metaint,
+        insecure,
+        ..
+    } = match open_audio_stream(&target_url, 0, false, true).await {
+        Ok(opened) => opened,
+        Err(e) => {
+            eprintln!("[pcm] resolve error for {}: {:?}", target_url, e);
+            let _ = client_stream
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                .await;
+            return Ok(());
+        }
+    };
     if insecure {
         let _ = app.emit("stream-insecure", target_url.clone());
     }
@@ -939,7 +967,13 @@ async fn handle_proxy_client(
     // Request ICY metadata for normal playback (not raw HLS) so the track
     // title can be parsed out of the live stream and pushed to the frontend.
     match open_audio_stream(&target_url, 0, raw, !raw).await {
-        Ok((mut remote_reader, content_type, metaint, insecure)) => {
+        Ok(OpenedStream {
+            reader: mut remote_reader,
+            content_type,
+            metaint,
+            insecure,
+            ..
+        }) => {
             if insecure {
                 let _ = app.emit("stream-insecure", target_url.clone());
             }
@@ -1159,6 +1193,49 @@ mod tests {
             assert_eq!(read_line_limited(&mut ok, &mut line).await.unwrap(), 17);
             assert_eq!(line, "HTTP/1.0 200 OK\r\n");
         });
+    }
+
+    // Serve one canned response on a local port and open it as a stream.
+    fn open_canned(response: &'static str) -> Result<OpenedStream, String> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/live", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+            open_audio_stream(&url, 0, false, true)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    #[test]
+    fn error_statuses_are_not_served_as_audio() {
+        let err = open_canned("HTTP/1.0 404 Not Found\r\nContent-Type: text/html\r\n\r\n<html>")
+            .err()
+            .expect("404 must be an error");
+        assert!(err.contains("404"), "{err}");
+        assert!(open_canned("ICY 503 Busy\r\n\r\n").is_err());
+    }
+
+    #[test]
+    fn success_reports_stream_details() {
+        let live =
+            open_canned("ICY 200 OK\r\ncontent-type: audio/aac\r\nicy-metaint: 16000\r\n\r\nxx")
+                .expect("200 must open");
+        assert_eq!(live.content_type, "audio/aac");
+        assert_eq!(live.metaint, Some(16000));
+        assert!(!live.finite);
+        let file =
+            open_canned("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nxx").expect("200 must open");
+        assert!(file.finite);
     }
 
     #[test]

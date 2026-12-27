@@ -141,7 +141,7 @@
     padding: 0.1rem 0.35rem;
     border-radius: 4px;
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
     display: none;
 }
 .container.playing .live-badge,
@@ -224,7 +224,7 @@
 
 .now-playing-track {
     font-size: var(--fs-xl);
-    color: var(--accent-2);
+    color: var(--accent-text);
     font-weight: 600;
     min-height: 1.25em;
     white-space: nowrap;
@@ -253,7 +253,7 @@
     animation: status-pulse 1.4s ease-in-out infinite;
 }
 .now-playing-track.status-line::before { background: var(--warn); }
-.now-playing-track.status-error { color: var(--accent); }
+.now-playing-track.status-error { color: var(--accent-text); }
 .now-playing-track.status-error::before { background: var(--accent); }
 @keyframes status-pulse {
     0%, 100% { opacity: 0.55; }
@@ -280,7 +280,7 @@
 .track-copy-btn svg,
 .track-youtube-btn svg { width: 18px; height: 18px; }
 .track-copy-btn:hover { background: var(--surface-3); color: var(--text); }
-.track-copy-btn.copied { background: var(--accent-soft); color: var(--accent); }
+.track-copy-btn.copied { background: var(--accent-soft); color: var(--accent-text); }
 .track-youtube-btn:hover { background: var(--surface-3); color: var(--youtube); }
 
 /* Meta tags ------------------------------------------------------------- */
@@ -350,14 +350,16 @@
 .transport-buttons {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.5rem;
     flex-shrink: 0;
     order: -1; /* keep playback controls left of the spectrum */
     transition: gap 0.25s ease;
 }
 .nav-btn {
-    width: 34px;
-    height: 34px;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    flex-shrink: 0;
     border: 1px solid var(--line);
     border-radius: 50%;
     background: var(--surface-2);
@@ -368,8 +370,16 @@
     justify-content: center;
     transition: var(--transition), width 0.25s ease, height 0.25s ease;
 }
-.nav-btn svg { width: 15px; height: 15px; }
+.nav-btn svg { width: 20px; height: 20px; }
 .nav-btn:hover { background: var(--surface-3); color: var(--text); }
+.nav-btn:active { transform: scale(0.94); }
+/* Rounded corners on the transport glyphs: a round-joined outline in the same
+   colour softens the sharp Material shapes. */
+.transport-buttons svg path {
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+}
 .record-btn svg { color: var(--danger); fill: var(--danger); }
 .record-btn.recording { border-color: var(--danger); background: var(--danger-soft); }
 .record-btn.recording svg { animation: rec-pulse 1s ease-in-out infinite; }
@@ -379,8 +389,10 @@
 }
 
 .play-btn {
-    width: 58px;
-    height: 58px;
+    width: 54px;
+    height: 54px;
+    padding: 0;
+    flex-shrink: 0;
     border: none;
     border-radius: 50%;
     background: linear-gradient(135deg, var(--accent-2), var(--accent-deep));
@@ -389,12 +401,16 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 6px 20px var(--accent-glow);
+    box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 30%, transparent),
+        inset 0 1px 0 rgba(255, 255, 255, 0.25);
     transition: var(--transition), width 0.25s ease, height 0.25s ease;
 }
-.play-btn svg { width: 26px; height: 26px; transition: width 0.25s ease, height 0.25s ease; }
-.play-btn:hover { transform: scale(1.07); box-shadow: 0 6px 26px var(--accent); }
-.play-btn.playing svg { width: 22px; height: 22px; }
+/* As an inline box the wrapper kept room for text descenders under the icon and
+   pushed it above the centre of the button. */
+.play-icon { display: flex; }
+.play-btn svg { width: 28px; height: 28px; transition: width 0.25s ease, height 0.25s ease; }
+.play-btn:hover { transform: scale(1.04); filter: brightness(1.08); }
+.play-btn:active { transform: scale(0.96); }
 
 /* Transport info (wide only) */
 .transport-info {
@@ -471,7 +487,7 @@
 .vol-icon-muted { display: none; }
 .volume-bar.muted .vol-icon-high { display: none; }
 .volume-bar.muted .vol-icon-muted { display: block; }
-.volume-bar.muted .volume-mute-btn { color: var(--accent); }
+.volume-bar.muted .volume-mute-btn { color: var(--accent-text); }
 
 /* Range slider — fill driven by the --vol custom property */
 .volume-range {
@@ -497,7 +513,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: var(--on-accent);
+    background: #fff;
     border: 3px solid var(--accent);
     box-shadow: 0 2px 6px var(--shadow-color);
     cursor: pointer;

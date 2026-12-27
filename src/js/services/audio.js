@@ -4,8 +4,12 @@
 
 import { state } from '../core/state.js';
 import { dom } from '../core/dom.js';
+import { isWebKit } from '../core/util.js';
 import { EQ_BANDS, EQ_PRESETS } from '../core/constants.js';
 import { saveSetting } from '../core/db.js';
+
+// Must match PCM_OUT_RATE in src-tauri/src/proxy.rs.
+const PCM_SAMPLE_RATE = 48000;
 
 // Build the processing graph once, WITHOUT a source node:
 //   eqFilters[0] → … → eqFilters[n] → compressor → analyser → masterGain → out
@@ -17,7 +21,11 @@ export function ensureAudioGraph() {
     if (state.audioContext) return;
 
     try {
-        state.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        // The PCM path (WebKit) delivers 48 kHz samples and the worklet plays
+        // them one per output frame, so the context has to run at that rate: at
+        // the device's own 44.1 kHz everything would sound slower and lower.
+        const options = isWebKit ? { sampleRate: PCM_SAMPLE_RATE } : undefined;
+        state.audioContext = new (window.AudioContext || window.webkitAudioContext)(options);
         state.analyser = state.audioContext.createAnalyser();
         state.analyser.fftSize = 256;
         state.analyser.smoothingTimeConstant = 0.8;

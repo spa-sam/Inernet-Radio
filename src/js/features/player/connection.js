@@ -44,6 +44,7 @@ export function scheduleReconnect() {
     clearTimeout(state.reconnectTimer);
     if (state.reconnectAttempts >= reconnectBudget()) {
         state.wantPlayback = false;
+        state.streamActive = false;
         state.isPlaying = false;
         updatePlayButton();
         stopVisualization();

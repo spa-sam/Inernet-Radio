@@ -1,21 +1,24 @@
 // Catalog loaders: Radio Browser top-clicked stations and SomaFM channels.
 
-import { state } from '../../core/state.js';
+import { state, beginListView } from '../../core/state.js';
 import { dom } from '../../core/dom.js';
 import { apiFetch } from '../../services/api.js';
+import { filterBlacklisted } from './blacklist.js';
 import { renderStations } from './render.js';
 import { showEmpty, showLoading } from '../../core/placeholders.js';
 
 export async function loadPopularStations() {
-    state.searchPage.active = false;
+    const view = beginListView();
     showLoading(dom.stationsList, 'Loading popular stations...');
 
     try {
-        const stations = await apiFetch('/stations/topclick/20');
+        const stations = filterBlacklisted(await apiFetch('/stations/topclick/20'));
+        if (state.searchPage !== view) return;
         state.currentStationsList = stations;
         renderStations(stations);
     } catch (error) {
         console.error('Load error:', error);
+        if (state.searchPage !== view) return;
         showEmpty(dom.stationsList, 'Find radio stations using the search above');
     }
 }
@@ -46,11 +49,12 @@ export async function fetchSomaStations() {
 
 // Load SomaFM curated channels as stations
 export async function loadSomaFM() {
-    state.searchPage.active = false;
+    const view = beginListView();
     showLoading(dom.stationsList, 'Loading SomaFM...');
 
     try {
-        const stations = await fetchSomaStations();
+        const stations = filterBlacklisted(await fetchSomaStations());
+        if (state.searchPage !== view) return;
 
         if (stations.length === 0) {
             showEmpty(dom.stationsList, 'SomaFM returned no stations');
@@ -62,6 +66,7 @@ export async function loadSomaFM() {
         renderStations(stations);
     } catch (error) {
         console.error('SomaFM load error:', error);
+        if (state.searchPage !== view) return;
         showEmpty(dom.stationsList, 'Failed to load SomaFM');
     }
 }

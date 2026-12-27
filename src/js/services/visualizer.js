@@ -27,6 +27,14 @@ function drawVisualization() {
     const height = canvas.height;
     const dataArray = state.dataArray;
 
+    // The canvas has no size while the narrow player is collapsed. Skip the
+    // drawing (its radii would go negative and throw) but keep the loop alive,
+    // so that the spectrum is back as soon as the player expands.
+    if (!width || !height) {
+        state.animationId = requestAnimationFrame(drawVisualization);
+        return;
+    }
+
     state.analyser.getByteFrequencyData(dataArray);
 
     ctx.clearRect(0, 0, width, height);
@@ -218,9 +226,10 @@ function drawVisualization() {
             ctx.globalAlpha = 1.0;
         }
 
-        if (baseColor !== barGradientColorKey) {
+        const gradientKey = `${baseColor}|${height}`;
+        if (gradientKey !== barGradientColorKey) {
             barGradientCache.clear();
-            barGradientColorKey = baseColor;
+            barGradientColorKey = gradientKey;
         }
 
         for (let i = 0; i < numBars; i++) {
@@ -291,8 +300,7 @@ export function stopVisualization() {
     }
 
     const ctx = dom.visualizerCanvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
-    ctx.fillRect(0, 0, dom.visualizerCanvas.width, dom.visualizerCanvas.height);
+    ctx.clearRect(0, 0, dom.visualizerCanvas.width, dom.visualizerCanvas.height);
 }
 
 // Resize the visualizer canvas backing store to match its new CSS box

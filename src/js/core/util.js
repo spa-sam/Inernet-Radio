@@ -52,7 +52,7 @@ export function generatePlaceholderLogo(name) {
             </linearGradient>
         </defs>
         <rect width="64" height="64" rx="8" fill="url(#grad)"/>
-        <text x="32" y="44" font-family="'Outfit', sans-serif" font-size="32" font-weight="bold" fill="white" text-anchor="middle">${safeLetter}</text>
+        <text x="32" y="44" font-family="sans-serif" font-size="32" font-weight="bold" fill="white" text-anchor="middle">${safeLetter}</text>
     </svg>`;
 
     return 'data:image/svg+xml,' + encodeURIComponent(svg);
@@ -69,6 +69,13 @@ export function newCustomStationId() {
 // Strip characters illegal in filenames and cap the length
 export function sanitizeFilename(name) {
     return (name || 'recording').replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
+}
+
+// Detect HLS streams (Radio Browser sets hls=1, or URL ends with .m3u8)
+export function isHlsStream(station, url) {
+    if (station && station.hls === 1) return true;
+    const path = (url || '').split(/[?#]/)[0].toLowerCase();
+    return path.endsWith('.m3u8');
 }
 
 // Map a station codec to a sensible file extension for a saved capture

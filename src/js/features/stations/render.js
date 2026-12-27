@@ -3,9 +3,9 @@
 
 import { state } from '../../core/state.js';
 import { dom } from '../../core/dom.js';
-import { HEART_FILLED_SVG, HEART_OUTLINE_SVG, TRASH_ICON_SVG } from '../../core/icons.js';
+import { HEART_FILLED_SVG, HEART_OUTLINE_SVG, HIDE_ICON_SVG } from '../../core/icons.js';
 import { applyLogo } from '../../core/favicon.js';
-import { saveSetting } from '../../core/db.js';
+import { saveSetting, reorderVisible } from '../../core/db.js';
 import { isFavorite, toggleFavorite } from './favorites.js';
 import { addToBlacklist, removeFromBlacklist, renderBlacklist } from './blacklist.js';
 import { selectStation } from '../player.js';
@@ -114,16 +114,21 @@ export function makeRowActivatable(row, label) {
     row.setAttribute('aria-label', label);
 }
 
+// The station count above the main list. Called without an argument to redraw it
+// in a newly chosen language.
+let shownCount = 0;
+export function updateStationsCount(total = shownCount) {
+    shownCount = total;
+    if (dom.stationsCount) dom.stationsCount.textContent = total ? t(`${total} stations`) : '';
+}
+
 export function renderStations(stations, container = dom.stationsList, append = false) {
     if (!append) container.innerHTML = '';
 
     const startIndex = append ? container.querySelectorAll('.station-item').length : 0;
 
     // Update the station count badge (only for the main list)
-    if (container === dom.stationsList && dom.stationsCount) {
-        const total = startIndex + stations.length;
-        dom.stationsCount.textContent = total ? `${total} stations` : '';
-    }
+    if (container === dom.stationsList) updateStationsCount(startIndex + stations.length);
 
     bindStationList(container, {
         onSelect: ({ station, index }, row) => {
@@ -210,7 +215,7 @@ export function renderStations(stations, container = dom.stationsList, append = 
         // Blacklist button
         const blacklistBtn = document.createElement('button');
         blacklistBtn.className = 'action-btn blacklist-btn';
-        blacklistBtn.innerHTML = TRASH_ICON_SVG;
+        blacklistBtn.innerHTML = HIDE_ICON_SVG;
         blacklistBtn.title = t('Hide station');
         blacklistBtn.dataset.action = 'blacklist';
         blacklistBtn.setAttribute('aria-label', t(`Hide ${station.name}`));
@@ -274,8 +279,7 @@ export function setupDragReorder(container, getList, persist) {
         e.preventDefault();
 
         const list = dragListGetters.get(container)();
-        const pos = new Map(rows.map((el, i) => [el.dataset.stationuuid, i]));
-        list.sort((a, b) => (pos.get(a.stationuuid) ?? 0) - (pos.get(b.stationuuid) ?? 0));
+        reorderVisible(list, rows.map((el) => el.dataset.stationuuid));
 
         // Nothing re-renders after a drop, so refresh the row indices in place.
         reindexRows(container);

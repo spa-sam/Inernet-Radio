@@ -241,19 +241,43 @@ export function updateInsecureBadge() {
     dom.insecureBadge.classList.toggle('hidden', !show);
 }
 
-// Wait until the webview viewport changes after a window resize
-function waitForWindowResize(timeout = 250) {
-    return new Promise(resolve => {
-        let settled = false;
-        const done = () => {
-            if (settled) return;
-            settled = true;
-            window.removeEventListener('resize', done);
-            resolve();
-        };
-        window.addEventListener('resize', done);
-        setTimeout(done, timeout);
+// Compact widget: the window is exactly as big as the player card. The card's
+// height is not constant (fonts load, the recording line appears), so it is
+// observed rather than measured once: a single measurement on entry used to
+// catch the card mid-transition and cut off its bottom.
+const COMPACT_WIDTH = 380;
+let compactObserver = null;
+let compactFitted = '';
+
+async function fitCompactWindow() {
+    if (!state.settings.compactMode || !hasTauriApi) return;
+    const scale = window.devicePixelRatio || 1;
+    const width = Math.round(COMPACT_WIDTH * scale);
+    const height = Math.ceil(dom.playerSection.getBoundingClientRect().height * scale);
+    const key = `${width}x${height}`;
+    if (key === compactFitted) return;
+    compactFitted = key;
+    try {
+        const { getCurrentWindow, PhysicalSize } = window.__TAURI__.window;
+        await getCurrentWindow().setSize(new PhysicalSize(width, height));
+    } catch (e) {
+        compactFitted = '';
+        console.error('Failed to fit the compact window:', e);
+    }
+}
+
+function watchCompactCard(on) {
+    if (compactObserver) compactObserver.disconnect();
+    compactObserver = null;
+    compactFitted = '';
+    if (!on) return;
+    compactObserver = new ResizeObserver(() => {
+        fitCompactWindow();
+        refreshVisualizerSize();
+        applyMarquee(dom.stationName);
+        applyMarquee(dom.nowPlayingTrack);
     });
+    compactObserver.observe(dom.playerSection);
 }
 
 // Target window size for the current (non-compact) layout
@@ -284,44 +308,25 @@ export async function toggleCompactMode(forceCompact = null) {
         dom.appContainer.classList.toggle('wide', state.settings.wideMode);
     }
 
+    if (!state.settings.compactMode) watchCompactCard(false);
+
     if (hasTauriApi) {
         try {
             const { getCurrentWindow } = window.__TAURI__.window;
             const appWindow = getCurrentWindow();
 
             if (state.settings.compactMode) {
-                // Like Winamp's shade mode: a fixed-size widget, not a fluid
-                // one. The card's styles aren't built to reflow, and scaling
-                // it to track a resizable window (tried via CSS `zoom`) kept
-                // hitting edge cases (scrollbars, width/height drifting out of
-                // sync). Simplest and most robust is to just not allow
-                // resizing at all — the window is sized to fit the card once,
-                // on entry.
+                // Like Winamp's shade mode: a fixed-size widget that the user
+                // cannot resize; watchCompactCard() below fits it to the card.
+                // A maximized window would ignore the new size, so restore it
+                // first, then disable the title bar's maximize button.
+                await appWindow.unmaximize();
                 await appWindow.setResizable(false);
-
-                // Fit the widget height to the player card. Apply the compact
-                // width first, wait for the webview to reflow, then shrink the
-                // window so its content area matches the card exactly.
-                const W = window.__TAURI__.window;
-                await appWindow.setMinSize(new W.LogicalSize(380, 420));
-                const reflowed = waitForWindowResize();
-                await appWindow.setSize(new W.LogicalSize(470, 740));
-                await reflowed;
-                // Where the card's bottom edge actually sits vs. the bottom
-                // of the viewport: positive means it's clipped (window too
-                // short), negative means there's dead space below it (window
-                // too tall) — either way, this closes the gap exactly.
-                // (document.documentElement.scrollHeight doesn't work for
-                // this: body has `min-height: 100vh`, so scrollHeight can
-                // never report *less* than the current viewport, which hid
-                // the "window too tall" case entirely.)
-                const cardRect = dom.playerSection.getBoundingClientRect();
-                const overflow = Math.round(cardRect.top + cardRect.height) - window.innerHeight;
-                if (overflow !== 0) {
-                    await appWindow.setSize(new W.LogicalSize(470, 740 + overflow));
-                }
+                await appWindow.setMaximizable(false);
+                await appWindow.setMinSize(new window.__TAURI__.window.LogicalSize(200, 100));
             } else {
                 await appWindow.setResizable(true);
+                await appWindow.setMaximizable(true);
                 const size = getNormalWindowSize();
                 await appWindow.setMinSize(new window.__TAURI__.window.LogicalSize(size.minW, size.minH));
                 await appWindow.setSize(new window.__TAURI__.window.LogicalSize(size.w, size.h));
@@ -330,6 +335,8 @@ export async function toggleCompactMode(forceCompact = null) {
             console.error('Failed to resize window:', e);
         }
     }
+
+    if (state.settings.compactMode) watchCompactCard(true);
 
     // The player box changed size — refresh the visualizer + name marquee
     refreshVisualizerSize();

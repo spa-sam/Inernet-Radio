@@ -33,6 +33,19 @@ export function applySavedOrder(list, order) {
     });
 }
 
+// Sort the entries of `list` named in `ids` into that order, in place. Entries
+// that are not named (hidden, so not on screen) keep their position.
+export function reorderVisible(list, ids) {
+    const pos = new Map(ids.map((id, i) => [id, i]));
+    const moved = list
+        .filter((s) => pos.has(s.stationuuid))
+        .sort((a, b) => pos.get(a.stationuuid) - pos.get(b.stationuuid));
+    let next = 0;
+    list.forEach((s, i) => {
+        if (pos.has(s.stationuuid)) list[i] = moved[next++];
+    });
+}
+
 // ------------------------------------------------------------------
 // Open the SQLite database and ensure all tables exist.
 // Returns true on success, false if the SQL plugin is unavailable.
@@ -101,9 +114,11 @@ async function createTables() {
             name TEXT,
             url TEXT,
             favicon TEXT,
-            timestamp INTEGER
+            timestamp INTEGER,
+            data TEXT
         )
     `);
+    await addRecentDataColumn();
     await db.execute(`
         CREATE TABLE IF NOT EXISTS track_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -126,6 +141,46 @@ async function createTables() {
         )
     `);
     await migrateCachesOutOfSettings();
+}
+
+// One-off migration for databases whose `recently_played` table has no `data`
+// column (the full station as JSON). Older app versions ignore the column.
+async function addRecentDataColumn() {
+    try {
+        const columns = await db.select("SELECT name FROM pragma_table_info('recently_played')");
+        if (!columns.some(c => c.name === 'data')) {
+            await db.execute('ALTER TABLE recently_played ADD COLUMN data TEXT');
+        }
+    } catch (e) {
+        console.error('Recently played migration error:', e);
+    }
+}
+
+// A recently played station from its table row. Rows written before the `data`
+// column existed (or with unreadable data) only have the basic fields.
+export function recentFromRow(row) {
+    let station = null;
+    try { station = JSON.parse(row.data || 'null'); } catch (_) { /* basic fields only */ }
+    return {
+        country: '',
+        ...(station && typeof station === 'object' ? station : {}),
+        stationuuid: row.stationuuid,
+        name: row.name,
+        url: row.url,
+        favicon: row.favicon
+    };
+}
+
+// Fill the empty fields of a station from a fuller copy of it in `known`.
+// Repairs stations that were stored without their stream details.
+export function fillStationDetails(station, known) {
+    const full = station && known.find(s => s.stationuuid === station.stationuuid);
+    if (!full) return station;
+    const out = { ...full };
+    for (const [key, value] of Object.entries(station)) {
+        if (value !== '' && value !== null && value !== undefined) out[key] = value;
+    }
+    return out;
 }
 
 // One-off migration for databases written before the `caches` table existed:
@@ -182,15 +237,8 @@ export async function loadAllDataFromDb() {
         const recentRows = await db.select(
             'SELECT * FROM recently_played ORDER BY timestamp DESC LIMIT 10'
         );
-        result.recentlyPlayed = recentRows.map(row => ({
-            stationuuid: row.stationuuid,
-            name: row.name,
-            url: row.url,
-            favicon: row.favicon,
-            // No real country is stored for recents; leave empty so the player
-            // doesn't show a misleading "Recently played" country pill.
-            country: ''
-        }));
+        const known = [...result.favorites, ...result.customStations];
+        result.recentlyPlayed = recentRows.map(row => fillStationDetails(recentFromRow(row), known));
 
         const historyRows = await db.select(
             'SELECT * FROM track_history ORDER BY timestamp DESC LIMIT 50'
@@ -213,7 +261,7 @@ export async function loadAllDataFromDb() {
             try { value = JSON.parse(row.value); } catch (_) { /* keep raw string */ }
 
             if (row.key === 'lastStation') {
-                result.lastStation = value && typeof value === 'object' ? value : null;
+                result.lastStation = value && typeof value === 'object' ? fillStationDetails(value, known) : null;
             } else if (row.key === 'eqGains') {
                 // Guard against a malformed array breaking the equalizer UI.
                 // The length must track EQ_BANDS: a stale hard-coded count here
@@ -431,8 +479,8 @@ export async function saveRecentlyPlayed(station, recentlyPlayed) {
     if (!db) return;
     await execDb('DELETE FROM recently_played WHERE stationuuid = $1', [station.stationuuid], 'Save recently played');
     await execDb(
-        'INSERT INTO recently_played (stationuuid, name, url, favicon, timestamp) VALUES ($1, $2, $3, $4, $5)',
-        [station.stationuuid, station.name, station.url, station.favicon || '', Date.now()],
+        'INSERT INTO recently_played (stationuuid, name, url, favicon, timestamp, data) VALUES ($1, $2, $3, $4, $5, $6)',
+        [station.stationuuid, station.name, station.url, station.favicon || '', Date.now(), JSON.stringify(station)],
         'Save recently played'
     );
 }

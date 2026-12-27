@@ -26,6 +26,13 @@ function showTrackTitle(title) {
     updateMediaSession(title);
 }
 
+// Show the title that arrived while the stream was still connecting.
+export function showPendingTrackTitle() {
+    const title = state.pendingTrackTitle;
+    state.pendingTrackTitle = '';
+    showTrackTitle(title);
+}
+
 async function fetchStreamMetadata(url) {
     if (!hasTauriApi) return;
 
@@ -65,13 +72,18 @@ export async function setupStreamMetadataListener() {
         const { listen } = window.__TAURI__.event;
         await listen('stream-metadata', (event) => {
             const payload = event.payload || {};
-            if (!state.isPlaying || !state.currentStation) return;
+            if (!state.streamActive || !state.currentStation) return;
             const current = state.currentStation.url_resolved || state.currentStation.url;
             if (payload.url && current && payload.url !== current) return;
-            showTrackTitle((payload.title || '').trim());
+            const title = (payload.title || '').trim();
+            // The first title usually beats the audio, and is not repeated until
+            // the song changes, so keep it until playback starts.
+            if (state.isPlaying) showTrackTitle(title);
+            else state.pendingTrackTitle = title;
         });
         await listen('stream-insecure', (event) => {
-            if (!state.isPlaying || !state.currentStation) return;
+            // Sent while connecting, i.e. before isPlaying is set.
+            if (!state.streamActive || !state.currentStation) return;
             const url = event.payload;
             const current = state.currentStation.url_resolved || state.currentStation.url;
             if (url && current && url !== current) return;
@@ -89,6 +101,12 @@ export async function setupStreamMetadataListener() {
             const message = (event.payload && event.payload.message) || 'Recording failed';
             toast('Recording failed: ' + message, 'error');
             abortRecording();
+        });
+        // The recording finished without the user stopping it (stream over).
+        await listen('recording-ended', () => {
+            if (!state.isRecording) return;
+            abortRecording();
+            toast('Stream ended — recording saved', 'info');
         });
         await listen('recording-progress', (event) => {
             if (!state.isRecording) return;
